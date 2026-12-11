@@ -7,7 +7,7 @@
 .unity-base-field,
 .unity-base-field__input,
 .unity-text-field {
-    -unity-font-definition: url("/Packages/org.avalon712.gm/Runtime/Content/SourceHanSansCN-Normal SDF.asset");
+    -unity-font-definition: url("SourceHanSansCN-Normal SDF.asset");
     -unity-font-style: normal;
     --unity-cursor-color: rgb(255, 255, 255);
 }

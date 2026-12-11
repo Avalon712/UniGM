@@ -135,7 +135,7 @@ namespace UniGM
             if (string.IsNullOrWhiteSpace(commandLine))
                 return false;
 
-            Echo("> " + commandLine.Trim());
+            Echo(GmUsageText.PresentEcho(commandLine.Trim()));
 
             try
             {

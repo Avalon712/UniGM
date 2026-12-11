@@ -71,7 +71,7 @@ namespace UniGM
             for (int i = 0; i < lines.Length; i++)
             {
                 if (lines[i].Length > 0)
-                    GM.Print(lines[i]);
+                    GM.Print(GmUsageText.Present(lines[i], Name));
             }
         }
     }

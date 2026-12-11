@@ -206,7 +206,7 @@ namespace UniGM
                     continue;
 
                 any = true;
-                GM.Print(lines[i]);
+                GM.Print(GmUsageText.Present(lines[i], command.Name));
             }
 
             if (!any)

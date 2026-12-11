@@ -35,6 +35,7 @@ namespace UniGM
         private GmTheme _theme;
         private FpsGraphElement _graphElement;
         private Label _graphTip;
+        private Label _graphAvg;
         private Label _axis;
         private Label _low1Number;
         private Label _low1Ms;
@@ -104,6 +105,7 @@ namespace UniGM
 
             _graphElement.style.height = _theme.Px(70f);
             _graphTip.style.fontSize = _theme.Font(10);
+            _graphAvg.style.fontSize = _theme.Font(10);
             _axis.style.fontSize = _theme.Font(10);
             _low1Number.style.fontSize = _theme.Font(26);
             _low01Number.style.fontSize = _theme.Font(26);
@@ -160,6 +162,8 @@ namespace UniGM
                     _memoryFills[i].style.width = Length.Percent(Mathf.Clamp01(ratio) * 100f);
                 }
             }
+
+            _graphAvg.text = TrimmedAverageText();
 
             int axis = Mathf.Max(1, Mathf.CeilToInt(GraphMax()));
             if (_axisShown != axis)
@@ -232,9 +236,15 @@ namespace UniGM
             VisualElement card = Card();
             VisualElement head = Head();
             _graphTip = _theme.MakeLabel("Last 2 minutes", 10, FontStyle.Normal, _theme.Muted);
+            _graphTip.style.flexGrow = 1f;
+            _graphTip.style.flexShrink = 1f;
             head.Add(_graphTip);
+            _graphAvg = _theme.MakeLabel("—", 10, FontStyle.Normal, _theme.Text);
+            _graphAvg.style.flexShrink = 0f;
+            _graphAvg.style.marginRight = _theme.Px(12f);
+            head.Add(_graphAvg);
             _axis = _theme.MakeLabel("0 – 60 fps", 10, FontStyle.Normal, _theme.Muted);
-            _axis.style.marginLeft = StyleKeyword.Auto;
+            _axis.style.flexShrink = 0f;
             head.Add(_axis);
             card.Add(head);
 
@@ -400,6 +410,31 @@ namespace UniGM
 
             _graphElement.Count = _graphCount;
             _graphElement.Head = _graphHead;
+        }
+
+        private string TrimmedAverageText()
+        {
+            if (_graphCount <= 0)
+                return "—";
+
+            int start = _graphCount < GraphCapacity ? 0 : _graphHead;
+            float sum = 0f;
+            float lowest = float.MaxValue;
+            float highest = float.MinValue;
+            for (int i = 0; i < _graphCount; i++)
+            {
+                float sample = _graph[(start + i) % GraphCapacity];
+                sum += sample;
+                if (sample < lowest)
+                    lowest = sample;
+                if (sample > highest)
+                    highest = sample;
+            }
+
+            float average = _graphCount < 3
+                ? sum / _graphCount
+                : (sum - lowest - highest) / (_graphCount - 2);
+            return average.ToString("0.0") + " fps";
         }
 
         private float GraphMax()

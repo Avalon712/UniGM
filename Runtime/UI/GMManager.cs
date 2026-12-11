@@ -33,6 +33,7 @@ namespace UniGM
         private VisualElement _tabBar;
         private VisualElement _content;
         private GmClick _close;
+        private VisualElement _closeIcon;
         private Label _title;
         private Label _shortcut;
         private ResizeEdge _resizeEdge;
@@ -68,9 +69,10 @@ namespace UniGM
             if (!Application.isPlaying || _instance != null)
                 return;
 
+            // AddComponent 会立刻 Awake。若之后再 DontDestroyOnLoad，切场景会 OnDisable，把刚建好的界面拆掉。
             GameObject host = new GameObject("[GM]");
-            GMManager manager = host.AddComponent<GMManager>();
             DontDestroyOnLoad(host);
+            GMManager manager = host.AddComponent<GMManager>();
             MarkRuntimeOnly(host, manager);
         }
 
@@ -115,22 +117,22 @@ namespace UniGM
             DetachPanel();
         }
 
-        private void OnDisable()
-        {
-            DetachPanel();
-        }
-
         private void LateUpdate()
         {
             if (!Application.isPlaying || !_uiReady)
                 return;
 
             // 拖拽时指针常离开细边，每帧强制纹理光标，避免回落到默认箭头闪烁。
-            ResizeEdge edge = _gesture == 2 ? _resizeEdge : _hoverEdge;
-            if (edge != ResizeEdge.None)
-                ResizeCursor.Force(edge);
+            if (_debug.IsDetailResizing)
+                ResizeCursor.Force(ResizeEdge.Top);
             else
-                ResizeCursor.ClearForce();
+            {
+                ResizeEdge edge = _gesture == 2 ? _resizeEdge : _hoverEdge;
+                if (edge != ResizeEdge.None)
+                    ResizeCursor.Force(edge);
+                else
+                    ResizeCursor.ClearForce();
+            }
         }
 
         private void DetachPanel()
@@ -288,7 +290,9 @@ namespace UniGM
             _shortcut.style.marginRight = _theme.Px(6f);
             _titleBar.Add(_shortcut);
 
-            _close = new GmClick("×");
+            GmRuntimeAssets assets = GmRuntimeAssets.Load();
+            Texture2D hide = assets != null ? assets.IconHide : null;
+            _close = new GmClick(hide != null ? string.Empty : "×");
             _theme.Tighten(_close.Caption);
             _close.Caption.style.unityFontStyleAndWeight = FontStyle.Normal;
             _close.Caption.style.color = _theme.Text;
@@ -296,6 +300,16 @@ namespace UniGM
             _close.Caption.style.flexGrow = 1f;
             _close.Caption.style.width = Length.Percent(100f);
             _close.Caption.style.height = Length.Percent(100f);
+            if (hide != null)
+            {
+                _close.Caption.style.display = DisplayStyle.None;
+                _closeIcon = new VisualElement { name = "gm-icon" };
+                _closeIcon.pickingMode = PickingMode.Ignore;
+                _closeIcon.style.flexShrink = 0f;
+                _closeIcon.style.backgroundImage = hide;
+                _closeIcon.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain);
+                _close.Add(_closeIcon);
+            }
             _close.style.alignItems = Align.Center;
             _close.style.justifyContent = Justify.Center;
             _close.style.backgroundColor = _theme.CloseFace;
@@ -310,7 +324,9 @@ namespace UniGM
             _close.style.marginRight = _theme.Px(2f);
             _close.RegisterCallback<PointerEnterEvent>(_ =>
             {
-                _close.style.backgroundColor = _theme.CloseHover;
+                _close.style.backgroundColor = _closeIcon != null
+                    ? new Color(0.30f, 0.12f, 0.11f, 1f)
+                    : _theme.CloseHover;
                 _close.Caption.style.color = Color.white;
             });
             _close.RegisterCallback<PointerLeaveEvent>(_ =>
@@ -330,7 +346,7 @@ namespace UniGM
             _window.Add(_tabBar);
             AddTab("Console", 0);
             AddTab("GM", 1);
-            AddTab("性能", 2);
+            AddTab("Stats", 2);
 
             VisualElement rule = new VisualElement();
             rule.pickingMode = PickingMode.Ignore;
@@ -388,9 +404,14 @@ namespace UniGM
             _close.style.borderBottomRightRadius = 3f;
             _close.Caption.style.fontSize = _theme.Font(13);
             _close.Caption.style.unityTextAlign = TextAnchor.MiddleCenter;
-            // Source Han 的 × 视觉偏上，略下移。
             _close.Caption.style.paddingTop = 1f;
             _close.Caption.style.paddingBottom = 0f;
+            if (_closeIcon != null)
+            {
+                float icon = _theme.Px(12f);
+                _closeIcon.style.width = icon;
+                _closeIcon.style.height = icon;
+            }
             _tabBar.style.minHeight = _theme.Px(26f);
             for (int i = 0; i < _tabs.Length; i++)
                 _tabs[i].Caption.style.fontSize = _theme.Font(11);
@@ -513,6 +534,7 @@ namespace UniGM
                 Label caption = _tabs[i].Caption;
                 bool selected = i == _tab;
                 caption.style.color = _theme.Text;
+                caption.style.unityFontStyleAndWeight = selected ? FontStyle.Bold : FontStyle.Normal;
                 caption.style.borderBottomWidth = selected ? 2f : 0f;
                 caption.style.borderBottomColor = new Color(0.95f, 0.95f, 0.92f, 1f);
                 caption.style.paddingBottom = 1f;
@@ -835,7 +857,7 @@ namespace UniGM
         }
 
         [System.Flags]
-        private enum ResizeEdge
+        internal enum ResizeEdge
         {
             None = 0,
             Left = 1,
@@ -844,7 +866,7 @@ namespace UniGM
             Bottom = 8
         }
 
-        private static class ResizeCursor
+        internal static class ResizeCursor
         {
             private const int Size = 32;
             private static readonly Vector2 Hotspot = new Vector2(15f, 15f);
@@ -897,11 +919,29 @@ namespace UniGM
                 key = CacheKey(edge);
                 if (!Ready[key])
                 {
-                    Textures[key] = Build(edge);
+                    Texture2D provided = Provided(edge);
+                    Textures[key] = provided != null ? provided : Build(edge);
                     Ready[key] = true;
                 }
 
                 texture = Textures[key];
+            }
+
+            private static Texture2D Provided(ResizeEdge edge)
+            {
+                GmRuntimeAssets assets = GmRuntimeAssets.Load();
+                if (assets == null)
+                    return null;
+
+                bool horizontal = (edge & (ResizeEdge.Left | ResizeEdge.Right)) != 0;
+                bool vertical = (edge & (ResizeEdge.Top | ResizeEdge.Bottom)) != 0;
+                if (horizontal && vertical)
+                    return assets.IconResizeAll;
+                if (vertical)
+                    return assets.IconResizeVertical;
+                if (horizontal)
+                    return assets.IconResizeHorizontal;
+                return null;
             }
 
             private static int CacheKey(ResizeEdge edge)

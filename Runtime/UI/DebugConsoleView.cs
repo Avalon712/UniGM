@@ -18,6 +18,10 @@ namespace UniGM
         public VisualElement Root { get; private set; }
 
         private GmTheme _theme;
+        private Texture2D _iconInfo;
+        private Texture2D _iconWarning;
+        private Texture2D _iconError;
+        private Texture2D _iconClear;
         private GmClick _infoButton;
         private GmClick _warnButton;
         private GmClick _errorButton;
@@ -29,6 +33,9 @@ namespace UniGM
         private VisualElement _listContent;
         private Label _empty;
         private VisualElement _detail;
+        private VisualElement _detailSplitter;
+        private VisualElement _detailLine;
+        private bool _splitterHover;
         private Label _detailKind;
         private Label _detailTime;
         private Label _detailMessage;
@@ -51,10 +58,28 @@ namespace UniGM
         private bool _forceScroll;
         private bool _searchPlaceholderShown = true;
         private int _expandedId;
+        private float _detailHeight;
+        private bool _detailDrag;
+        private float _detailDragStartY;
+        private float _detailDragStartHeight;
+
+        internal bool IsDetailResizing
+        {
+            get { return _detailDrag; }
+        }
 
         public void Build(GmTheme theme)
         {
             _theme = theme;
+            GmRuntimeAssets assets = GmRuntimeAssets.Load();
+            if (assets != null)
+            {
+                _iconInfo = assets.IconInfo;
+                _iconWarning = assets.IconWarning;
+                _iconError = assets.IconError;
+                _iconClear = assets.IconClear;
+            }
+
             Root = new VisualElement { name = "gm-debug" };
             Root.style.flexGrow = 1f;
             Root.style.minHeight = 0f;
@@ -70,12 +95,17 @@ namespace UniGM
             toolbar.style.paddingRight = theme.Px(8f);
             Root.Add(toolbar);
 
-            _infoButton = Filter("i", theme.Console, ToggleInfo);
-            _warnButton = Filter("⚠", theme.Warn, ToggleWarn);
-            _errorButton = Filter("x", theme.Error, ToggleError);
-            toolbar.Add(_infoButton);
-            toolbar.Add(_warnButton);
-            toolbar.Add(_errorButton);
+            VisualElement filters = new VisualElement { name = "gm-filters" };
+            filters.style.flexDirection = FlexDirection.Row;
+            filters.style.alignItems = Align.Center;
+            filters.style.flexShrink = 0f;
+            _infoButton = Filter(_iconInfo, 0, ToggleInfo);
+            _warnButton = Filter(_iconWarning, 1, ToggleWarn);
+            _errorButton = Filter(_iconError, 2, ToggleError);
+            filters.Add(_infoButton);
+            filters.Add(_warnButton);
+            filters.Add(_errorButton);
+            toolbar.Add(filters);
 
             VisualElement searchHost = new VisualElement();
             searchHost.style.flexGrow = 1f;
@@ -104,13 +134,18 @@ namespace UniGM
             toolbar.Add(searchHost);
 
             _collapseButton = Quiet("折叠", ToggleCollapse);
-            _clearButton = Quiet("清空", () => _clearRequested = true);
+            _clearButton = _iconClear != null
+                ? IconButton(_iconClear, () => _clearRequested = true)
+                : Quiet("清空", () => _clearRequested = true);
             _collapseButton.style.marginLeft = theme.Px(8f);
             toolbar.Add(_collapseButton);
             toolbar.Add(_clearButton);
 
             _list = new ScrollView(ScrollViewMode.Vertical);
             theme.StyleScroll(_list);
+            _list.style.flexGrow = 1f;
+            _list.style.flexShrink = 1f;
+            _list.style.minHeight = 0f;
             _list.style.marginTop = theme.Px(4f);
             _listContent = new VisualElement();
             _listContent.style.flexDirection = FlexDirection.Column;
@@ -129,13 +164,44 @@ namespace UniGM
             _detail.style.marginLeft = theme.Px(8f);
             _detail.style.marginRight = theme.Px(8f);
             _detail.style.marginBottom = theme.Px(8f);
-            _detail.style.height = theme.Px(120f);
-            _detail.style.maxHeight = Length.Percent(40f);
+            _detail.style.flexDirection = FlexDirection.Column;
             _detail.style.backgroundColor = theme.DetailBack;
-            _detail.style.borderTopWidth = 1f;
-            _detail.style.borderTopColor = theme.Line;
+            _detailHeight = theme.Px(120f);
+            _detail.style.height = _detailHeight;
+            _detailSplitter = new VisualElement { name = "detail-splitter" };
+            _detailSplitter.pickingMode = PickingMode.Position;
+            _detailSplitter.style.height = 6f;
+            _detailSplitter.style.flexShrink = 0f;
+            _detailSplitter.style.backgroundColor = Color.clear;
+            _detailSplitter.style.cursor = GMManager.ResizeCursor.Style(GMManager.ResizeEdge.Top);
+            _detailLine = new VisualElement { name = "detail-splitter-line" };
+            _detailLine.pickingMode = PickingMode.Ignore;
+            _detailLine.style.position = Position.Absolute;
+            _detailLine.style.left = 0f;
+            _detailLine.style.right = 0f;
+            _detailLine.style.top = 2f;
+            _detailLine.style.height = 1f;
+            _detailLine.style.backgroundColor = Color.clear;
+            _detailSplitter.Add(_detailLine);
+            _detailSplitter.RegisterCallback<PointerEnterEvent>(_ =>
+            {
+                _splitterHover = true;
+                PaintSplitter();
+            });
+            _detailSplitter.RegisterCallback<PointerLeaveEvent>(_ =>
+            {
+                _splitterHover = false;
+                PaintSplitter();
+            });
+            _detailSplitter.RegisterCallback<PointerDownEvent>(OnDetailResizeDown);
+            _detailSplitter.RegisterCallback<PointerMoveEvent>(OnDetailResizeMove);
+            _detailSplitter.RegisterCallback<PointerUpEvent>(OnDetailResizeUp);
+            _detailSplitter.RegisterCallback<PointerCaptureOutEvent>(OnDetailResizeCancel);
+            _detail.Add(_detailSplitter);
             ScrollView detailScroll = new ScrollView(ScrollViewMode.Vertical);
             theme.StyleScroll(detailScroll);
+            detailScroll.style.flexGrow = 1f;
+            detailScroll.style.minHeight = 0f;
             detailScroll.contentContainer.style.paddingLeft = theme.Px(8f);
             detailScroll.contentContainer.style.paddingRight = theme.Px(8f);
             detailScroll.contentContainer.style.paddingTop = theme.Px(6f);
@@ -174,12 +240,28 @@ namespace UniGM
             ApplyFilterMetrics(_warnButton);
             ApplyFilterMetrics(_errorButton);
             StyleToolButton(_collapseButton);
-            StyleToolButton(_clearButton);
+            if (_iconClear != null)
+            {
+                float clearSize = _theme.Px(22f);
+                _clearButton.style.width = clearSize;
+                _clearButton.style.height = clearSize;
+                VisualElement clearIcon = _clearButton.Q("gm-icon");
+                if (clearIcon != null)
+                {
+                    clearIcon.style.width = _theme.Px(14f);
+                    clearIcon.style.height = _theme.Px(14f);
+                }
+            }
+            else
+            {
+                StyleToolButton(_clearButton);
+            }
             _theme.FlatField(_searchField, _theme.Input, _theme.Text, true);
             _searchPlaceholder.style.fontSize = _theme.Font(11);
             _searchPlaceholder.style.left = _theme.Px(8f);
             _empty.style.fontSize = _theme.Font(11);
-            _detail.style.height = _theme.Px(120f);
+            _detailSplitter.style.height = 6f;
+            SetDetailHeight(_detailHeight);
             _detailKind.style.fontSize = _theme.Font(11);
             _detailTime.style.fontSize = _theme.Font(11);
             _detailMessage.style.fontSize = _theme.Font(11);
@@ -190,11 +272,18 @@ namespace UniGM
 
         private void ApplyFilterMetrics(GmClick button)
         {
-            float size = _theme.Px(22f);
-            button.style.width = size;
-            button.style.height = size;
-            button.Caption.style.fontSize = _theme.Font(13);
-            ClearRadius(button);
+            button.style.height = _theme.Px(22f);
+            button.style.paddingLeft = _theme.Px(6f);
+            button.style.paddingRight = _theme.Px(6f);
+            button.Caption.style.fontSize = _theme.Font(11);
+            button.Caption.style.marginLeft = _theme.Px(4f);
+            VisualElement icon = button.Q("gm-icon");
+            if (icon != null)
+            {
+                float iconSize = _theme.Px(14f);
+                icon.style.width = iconSize;
+                icon.style.height = iconSize;
+            }
         }
 
         private void StyleToolButton(GmClick button)
@@ -262,6 +351,7 @@ namespace UniGM
 
             if (_dirty)
             {
+                RefreshCounts();
                 Rebuild();
                 _dirty = false;
                 _selectionDirty = true;
@@ -280,26 +370,73 @@ namespace UniGM
             }
         }
 
-        private GmClick Filter(string icon, Color accent, Action clicked)
+        private GmClick Filter(Texture2D icon, int edge, Action clicked)
         {
-            GmClick button = new GmClick(icon);
-            float size = _theme.Px(22f);
-            button.style.width = size;
-            button.style.height = size;
-            button.style.marginRight = _theme.Px(4f);
-            ClearRadius(button);
-            button.userData = accent;
+            GmClick button = new GmClick("0");
+            button.style.height = _theme.Px(22f);
+            button.style.marginLeft = 0f;
+            button.style.marginRight = 0f;
+            button.style.paddingLeft = _theme.Px(6f);
+            button.style.paddingRight = _theme.Px(6f);
+            button.style.borderTopWidth = 1f;
+            button.style.borderBottomWidth = 1f;
+            button.style.borderRightWidth = 1f;
+            button.style.borderLeftWidth = edge == 0 ? 1f : 0f;
+            button.style.borderTopColor = _theme.Line;
+            button.style.borderBottomColor = _theme.Line;
+            button.style.borderRightColor = _theme.Line;
+            button.style.borderLeftColor = _theme.Line;
+            float radius = edge == 1 ? 0f : 2f;
+            button.style.borderTopLeftRadius = edge == 0 ? radius : 0f;
+            button.style.borderBottomLeftRadius = edge == 0 ? radius : 0f;
+            button.style.borderTopRightRadius = edge == 2 ? radius : 0f;
+            button.style.borderBottomRightRadius = edge == 2 ? radius : 0f;
             button.Clicked = clicked;
-            button.Caption.style.fontSize = _theme.Font(13);
+            _theme.Tighten(button.Caption);
+            button.Caption.style.fontSize = _theme.Font(11);
+            button.Caption.style.marginLeft = _theme.Px(4f);
+            button.Caption.style.marginRight = 0f;
+            button.Caption.style.paddingLeft = 0f;
+            button.Caption.style.paddingRight = 0f;
+            button.Caption.style.unityTextAlign = TextAnchor.MiddleLeft;
+            if (icon != null)
+                button.Insert(0, MakeIcon(icon, _theme.Px(14f)));
             return button;
         }
 
-        private static void ClearRadius(VisualElement element)
+        private GmClick IconButton(Texture2D icon, Action clicked)
         {
-            element.style.borderTopLeftRadius = 0f;
-            element.style.borderTopRightRadius = 0f;
-            element.style.borderBottomLeftRadius = 0f;
-            element.style.borderBottomRightRadius = 0f;
+            GmClick button = new GmClick(string.Empty);
+            float size = _theme.Px(22f);
+            button.style.width = size;
+            button.style.height = size;
+            button.style.marginLeft = _theme.Px(4f);
+            button.style.backgroundColor = _theme.ButtonFace;
+            button.style.borderTopWidth = 1f;
+            button.style.borderRightWidth = 1f;
+            button.style.borderBottomWidth = 1f;
+            button.style.borderLeftWidth = 1f;
+            button.style.borderTopColor = _theme.Line;
+            button.style.borderRightColor = _theme.Line;
+            button.style.borderBottomColor = _theme.Line;
+            button.style.borderLeftColor = _theme.Line;
+            button.Caption.style.display = DisplayStyle.None;
+            button.Add(MakeIcon(icon, _theme.Px(14f)));
+            button.Clicked = clicked;
+            return button;
+        }
+
+        private static VisualElement MakeIcon(Texture2D texture, float size)
+        {
+            VisualElement icon = new VisualElement();
+            icon.name = "gm-icon";
+            icon.pickingMode = PickingMode.Ignore;
+            icon.style.width = size;
+            icon.style.height = size;
+            icon.style.flexShrink = 0f;
+            icon.style.backgroundImage = texture;
+            icon.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain);
+            return icon;
         }
 
         private GmClick Quiet(string text, Action clicked)
@@ -363,9 +500,41 @@ namespace UniGM
 
         private void PaintFilter(GmClick button, bool on)
         {
-            Color accent = (Color)button.userData;
-            button.style.backgroundColor = on ? accent : _theme.ButtonFace;
-            button.Caption.style.color = on ? Color.white : _theme.Muted;
+            VisualElement icon = button.Q("gm-icon");
+            button.style.backgroundColor = on ? _theme.ButtonHover : _theme.ButtonFace;
+            button.Caption.style.color = on ? _theme.Text : _theme.Muted;
+            if (icon != null)
+                icon.style.unityBackgroundImageTintColor = on ? Color.white : new Color(1f, 1f, 1f, 0.38f);
+        }
+
+        private void RefreshCounts()
+        {
+            int info = 0;
+            int warn = 0;
+            int error = 0;
+            for (int i = 0; i < _raw.Count; i++)
+            {
+                GmLogEntry entry = _raw[i];
+                int count = entry.Count > 0 ? entry.Count : 1;
+                switch (entry.Type)
+                {
+                    case LogType.Warning:
+                        warn += count;
+                        break;
+                    case LogType.Error:
+                    case LogType.Assert:
+                    case LogType.Exception:
+                        error += count;
+                        break;
+                    default:
+                        info += count;
+                        break;
+                }
+            }
+
+            _infoButton.Caption.text = info.ToString();
+            _warnButton.Caption.text = warn.ToString();
+            _errorButton.Caption.text = error.ToString();
         }
 
         private void Rebuild()
@@ -465,7 +634,7 @@ namespace UniGM
         {
             while (_rows.Count < _view.Count)
             {
-                LogRow row = new LogRow(_theme, ToggleRow);
+                LogRow row = new LogRow(_theme, _iconInfo, _iconWarning, _iconError, ToggleRow);
                 _listContent.Add(row);
                 _rows.Add(row);
             }
@@ -489,6 +658,70 @@ namespace UniGM
         {
             _expandedId = _expandedId == id ? 0 : id;
             _selectionDirty = true;
+        }
+
+        private void OnDetailResizeDown(PointerDownEvent evt)
+        {
+            if (evt.button != 0)
+                return;
+
+            _detailDrag = true;
+            PaintSplitter();
+            _detailDragStartY = evt.position.y;
+            _detailDragStartHeight = _detail.resolvedStyle.height;
+            if (float.IsNaN(_detailDragStartHeight) || _detailDragStartHeight <= 0f)
+                _detailDragStartHeight = _detailHeight;
+            _detailSplitter.CapturePointer(evt.pointerId);
+            evt.StopPropagation();
+        }
+
+        private void OnDetailResizeMove(PointerMoveEvent evt)
+        {
+            if (!_detailDrag || !_detailSplitter.HasPointerCapture(evt.pointerId))
+                return;
+
+            SetDetailHeight(_detailDragStartHeight + (_detailDragStartY - evt.position.y));
+            evt.StopPropagation();
+        }
+
+        private void OnDetailResizeUp(PointerUpEvent evt)
+        {
+            if (!_detailSplitter.HasPointerCapture(evt.pointerId))
+                return;
+
+            _detailDrag = false;
+            PaintSplitter();
+            _detailSplitter.ReleasePointer(evt.pointerId);
+            evt.StopPropagation();
+        }
+
+        private void OnDetailResizeCancel(PointerCaptureOutEvent evt)
+        {
+            _detailDrag = false;
+            PaintSplitter();
+        }
+
+        private void PaintSplitter()
+        {
+            if (_detailLine == null)
+                return;
+
+            _detailLine.style.backgroundColor = _splitterHover || _detailDrag
+                ? new Color(0.78f, 0.78f, 0.76f, 1f)
+                : Color.clear;
+        }
+
+        private void SetDetailHeight(float height)
+        {
+            float min = Mathf.Max(64f, _theme.Px(72f));
+            float max = 4096f;
+            float available = Root != null ? Root.layout.height : 0f;
+            float reserve = _theme.Px(96f);
+            if (available > min + reserve)
+                max = available - reserve;
+
+            _detailHeight = Mathf.Clamp(height, min, max);
+            _detail.style.height = _detailHeight;
         }
 
         private void BindDetail()
@@ -556,7 +789,11 @@ namespace UniGM
         private sealed class LogRow : VisualElement
         {
             private readonly GmTheme _theme;
-            private readonly Label _badge;
+            private readonly VisualElement _badge;
+            private readonly Texture2D _iconInfo;
+            private readonly Texture2D _iconWarning;
+            private readonly Texture2D _iconError;
+            private readonly bool _useIcons;
             private readonly Label _text;
             private readonly Action<int> _toggle;
             private int _id;
@@ -565,9 +802,13 @@ namespace UniGM
             private LogType _type;
             private bool _selected;
 
-            public LogRow(GmTheme theme, Action<int> toggle)
+            public LogRow(GmTheme theme, Texture2D iconInfo, Texture2D iconWarning, Texture2D iconError, Action<int> toggle)
             {
                 _theme = theme;
+                _iconInfo = iconInfo;
+                _iconWarning = iconWarning;
+                _iconError = iconError;
+                _useIcons = iconInfo != null && iconWarning != null && iconError != null;
                 _toggle = toggle;
                 pickingMode = PickingMode.Position;
                 style.flexDirection = FlexDirection.Row;
@@ -584,17 +825,21 @@ namespace UniGM
                 style.borderBottomLeftRadius = 3f;
                 style.borderBottomRightRadius = 3f;
 
-                _badge = theme.MakeLabel("i", 10, FontStyle.Bold, Color.white);
-                theme.Tighten(_badge);
+                _badge = new VisualElement();
+                _badge.pickingMode = PickingMode.Ignore;
                 _badge.style.width = theme.Px(16f);
                 _badge.style.height = theme.Px(16f);
                 _badge.style.flexShrink = 0f;
-                _badge.style.unityTextAlign = TextAnchor.MiddleCenter;
                 _badge.style.marginRight = theme.Px(6f);
-                _badge.style.borderTopLeftRadius = 3f;
-                _badge.style.borderTopRightRadius = 3f;
-                _badge.style.borderBottomLeftRadius = 3f;
-                _badge.style.borderBottomRightRadius = 3f;
+                _badge.style.backgroundSize = new BackgroundSize(BackgroundSizeType.Contain);
+                if (!_useIcons)
+                {
+                    _badge.style.borderTopLeftRadius = 3f;
+                    _badge.style.borderTopRightRadius = 3f;
+                    _badge.style.borderBottomLeftRadius = 3f;
+                    _badge.style.borderBottomRightRadius = 3f;
+                }
+
                 Add(_badge);
 
                 _text = theme.MakeLabel(string.Empty, 11, FontStyle.Normal, theme.Text);
@@ -622,7 +867,6 @@ namespace UniGM
                 style.paddingRight = _theme.Px(8f);
                 _badge.style.width = _theme.Px(16f);
                 _badge.style.height = _theme.Px(16f);
-                _badge.style.fontSize = _theme.Font(10);
                 _badge.style.marginRight = _theme.Px(6f);
                 _text.style.fontSize = _theme.Font(11);
                 _text.style.height = Length.Percent(100f);
@@ -646,10 +890,16 @@ namespace UniGM
                 _type = entry.Type;
                 bool warn = entry.Type == LogType.Warning;
                 bool error = entry.Type == LogType.Error || entry.Type == LogType.Assert || entry.Type == LogType.Exception;
-                Color accent = error ? _theme.Error : warn ? _theme.Warn : _theme.Console;
-                _badge.text = error ? "x" : warn ? "⚠" : "i";
-                _badge.style.backgroundColor = accent;
-                _badge.style.color = Color.white;
+                if (_useIcons)
+                {
+                    _badge.style.backgroundImage = error ? _iconError : warn ? _iconWarning : _iconInfo;
+                    _badge.style.backgroundColor = Color.clear;
+                }
+                else
+                {
+                    Color accent = error ? _theme.Error : warn ? _theme.Warn : _theme.Console;
+                    _badge.style.backgroundColor = accent;
+                }
 
                 line.Clear();
                 line.Append('[');

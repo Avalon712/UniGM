@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Text;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -12,7 +11,6 @@ namespace UniGM
         private readonly List<GMCommand> _usage = new List<GMCommand>();
         private readonly List<Label> _outputLabels = new List<Label>(128);
         private readonly List<Label> _usageLabels = new List<Label>(32);
-        private readonly StringBuilder _line = new StringBuilder(64);
 
         public VisualElement Root { get; private set; }
 
@@ -128,7 +126,7 @@ namespace UniGM
             inputRow.style.borderBottomColor = theme.Line;
             inputRow.style.borderLeftColor = theme.Line;
 
-            _prompt = theme.MakeLabel(">", 12, FontStyle.Normal, theme.Text);
+            _prompt = theme.MakeLabel("PS", 12, FontStyle.Normal, theme.Text);
             _prompt.style.paddingLeft = theme.Px(8f);
             _prompt.style.paddingRight = theme.Px(4f);
             _prompt.style.unityTextAlign = TextAnchor.MiddleLeft;
@@ -482,7 +480,7 @@ namespace UniGM
             _usageLabels.Add(tip);
             for (int i = 0; i < _usage.Count; i++)
             {
-                Label name = _theme.MakeLabel(_usage[i].Name, 12, FontStyle.Bold, _theme.CmdEcho);
+                Label name = _theme.MakeLabel(_usage[i].Name, 12, FontStyle.Bold, GmUsageText.Name);
                 _theme.Tighten(name);
                 name.style.marginTop = i == 0 ? 2f : 4f;
                 _usageRoot.Add(name);
@@ -496,7 +494,7 @@ namespace UniGM
                         end = hint.Length;
                     if (end > start)
                     {
-                        Label row = _theme.MakeLabel(PresentUsageLine(hint.Substring(start, end - start)), 12, FontStyle.Normal, _theme.CmdText);
+                        Label row = _theme.MakeLabel(GmUsageText.Present(hint.Substring(start, end - start), _usage[i].Name), 12, FontStyle.Normal, _theme.CmdText);
                         row.enableRichText = true;
                         row.style.whiteSpace = WhiteSpace.Normal;
                         _theme.Tighten(row);
@@ -511,23 +509,5 @@ namespace UniGM
             }
         }
 
-        private string PresentUsageLine(string line)
-        {
-            int hash = line.IndexOf('#');
-            if (hash < 0)
-                return line;
-
-            _line.Clear();
-            _line.Append(line, 0, hash);
-            while (_line.Length > 0 && _line[_line.Length - 1] == ' ')
-                _line.Length--;
-            _line.Append("  <color=#C8C8C8>");
-            int comment = hash;
-            while (comment < line.Length && line[comment] == ' ')
-                comment++;
-            _line.Append(line, comment, line.Length - comment);
-            _line.Append("</color>");
-            return _line.ToString();
-        }
     }
 }

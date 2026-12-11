@@ -14,7 +14,12 @@ namespace UniGM
     internal sealed class GmBuildStrip : IPreprocessBuildWithReport, IPostprocessBuildWithReport
     {
         private const string Define = "GM_UNSUPPORTED";
-        private const string CatalogPath = "Packages/org.avalon712.gm/Runtime/Content/GmRuntimeAssets.asset";
+
+        /// <summary>
+        /// 与 GmRuntimeAssets.asset.meta 中的 guid 相同。编辑器程序集不引用运行时程序集，因此在这里单独按 GUID 查找。
+        /// </summary>
+        private const string CatalogGuid = "6d1a9c4e7b2f4850a3e8d5c1f0b7a2e9";
+
         private const string SnapshotKey = "UniGM.PreloadedAssetsSnapshot";
         private const string PendingKey = "UniGM.PreloadedAssetsPendingRestore";
 
@@ -24,7 +29,7 @@ namespace UniGM
         {
             RestorePreloadedIfNeeded();
 
-            UnityEngine.Object catalog = AssetDatabase.LoadMainAssetAtPath(CatalogPath);
+            UnityEngine.Object catalog = AssetDatabase.LoadMainAssetAtPath(CatalogPath());
             if (catalog == null)
             {
                 Debug.LogWarning("UniGM: 找不到 GmRuntimeAssets，跳过构建资源处理。");
@@ -113,6 +118,23 @@ namespace UniGM
             }
 
             return assets.ToArray();
+        }
+
+        private static string CatalogPath()
+        {
+            string byGuid = AssetDatabase.GUIDToAssetPath(CatalogGuid);
+            if (!string.IsNullOrEmpty(byGuid))
+                return byGuid;
+
+            string[] found = AssetDatabase.FindAssets("t:GmRuntimeAssets");
+            for (int i = 0; i < found.Length; i++)
+            {
+                string path = AssetDatabase.GUIDToAssetPath(found[i]);
+                if (!string.IsNullOrEmpty(path))
+                    return path;
+            }
+
+            return "Packages/org.avalon712.gm/Runtime/Content/GmRuntimeAssets.asset";
         }
 
         private static bool HasDefine(BuildTargetGroup group)
